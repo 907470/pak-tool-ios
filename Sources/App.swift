@@ -1,0 +1,299 @@
+// App.swift - a small iPhone app to browse an Unreal .pak and unpack folders from it.
+
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: folder tree
+
+final class Node: Identifiable {
+    let name: String
+    var children: [String: Node] = [:]
+    var entry: PakEntry?
+    var files = 0
+    var bytes: UInt64 = 0
+    var id: String { name + (entry == nil ? "/" : "") }
+
+    init(name: String) { self.name = name }
+
+    var isFolder: Bool { entry == nil }
+
+    var sortedChildren: [Node] {
+        children.values.sorted {
+            if $0.isFolder != $1.isFolder { return $0.isFolder }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    func allFiles() -> [(String, PakEntry)] {
+        var out: [(String, PakEntry)] = []
+        func walk(_ n: Node, _ prefix: String) {
+            for c in n.children.values {
+                let p = prefix.isEmpty ? c.name : prefix + "/" + c.name
+                if let e = c.entry { out.append((p, e)) } else { walk(c, p) }
+            }
+        }
+        walk(self, "")
+        return out
+    }
+}
+
+func buildTree(_ pak: Pak) -> Node {
+    let root = Node(name: "Pak contents")
+    for e in pak.entries {
+        let parts = pak.fullPath(e).split(separator: "/").map(String.init)
+        guard let last = parts.last else { continue }
+        var cur = root
+        cur.files += 1
+        cur.bytes += e.uncompressed
+        for p in parts.dropLast() {
+            if let n = cur.children[p] {
+                cur = n
+            } else {
+                let n = Node(name: p)
+                cur.children[p] = n
+                cur = n
+            }
+            cur.files += 1
+            cur.bytes += e.uncompressed
+        }
+        let leaf = Node(name: last)
+        leaf.entry = e
+        leaf.files = 1
+        leaf.bytes = e.uncompressed
+        cur.children[last] = leaf
+    }
+    return root
+}
+
+func sizeText(_ n: UInt64) -> String {
+    ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .file)
+}
+
+// MARK: model
+
+final class Model: ObservableObject {
+    @Published var pak: Pak?
+    @Published var root: Node?
+    @Published var pakName = ""
+    @Published var errorText: String?
+    @Published var loading = false
+
+    // unpacking
+    @Published var unpacking = false
+    @Published var statusText = ""
+    @Published var finishedText: String?
+    private var cancelled = false
+    private var scopedURL: URL?
+
+    func open(_ url: URL) {
+        if let old = scopedURL { old.stopAccessingSecurityScopedResource() }
+        scopedURL = nil
+        if url.startAccessingSecurityScopedResource() { scopedURL = url }
+        loading = true
+        errorText = nil
+        pak = nil
+        root = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let p = try Pak(url: url)
+                let tree = buildTree(p)
+                DispatchQueue.main.async {
+                    self.pak = p
+                    self.root = tree
+                    self.pakName = url.deletingPathExtension().lastPathComponent
+                    self.loading = false
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.errorText = error.localizedDescription
+                    self.loading = false
+                }
+            }
+        }
+    }
+
+    func cancel() { cancelled = true }
+
+    func unpack(_ node: Node, folderPath: String) {
+        guard let pak = pak else { return }
+        let files = node.allFiles()
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let base = docs.appendingPathComponent(pakName, isDirectory: true)
+        let total = files.reduce(UInt64(0)) { $0 + $1.1.uncompressed }
+        cancelled = false
+        unpacking = true
+        finishedText = nil
+        statusText = "Starting..."
+        DispatchQueue.global(qos: .userInitiated).async {
+            var done = 0
+            var skipped = 0
+            var failed = 0
+            var firstError = ""
+            var bytes: UInt64 = 0
+            var lastUpdate = Date.distantPast
+            for (rel, e) in files {
+                if self.cancelled { break }
+                let full = folderPath.isEmpty ? rel : folderPath + "/" + rel
+                var target = base
+                for part in full.split(separator: "/") { target.appendPathComponent(String(part)) }
+                let fm = FileManager.default
+                if let attrs = try? fm.attributesOfItem(atPath: target.path),
+                   let size = attrs[.size] as? UInt64, size == e.uncompressed {
+                    skipped += 1
+                    bytes += e.uncompressed
+                    continue
+                }
+                do {
+                    try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    let part = target.appendingPathExtension("part")
+                    fm.createFile(atPath: part.path, contents: nil)
+                    let out = try FileHandle(forWritingTo: part)
+                    do {
+                        try pak.extract(e, to: out) { n in
+                            bytes += UInt64(n)
+                            if Date().timeIntervalSince(lastUpdate) > 0.5 {
+                                lastUpdate = Date()
+                                let text = "\(done + skipped + failed) of \(files.count) files, \(sizeText(bytes)) of \(sizeText(total))"
+                                DispatchQueue.main.async { self.statusText = text }
+                            }
+                        }
+                        try out.close()
+                    } catch {
+                        try? out.close()
+                        try? fm.removeItem(at: part)
+                        throw error
+                    }
+                    if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+                    try fm.moveItem(at: part, to: target)
+                    done += 1
+                } catch {
+                    failed += 1
+                    if firstError.isEmpty { firstError = error.localizedDescription }
+                }
+            }
+            let summary = "Unpacked \(done) files, skipped \(skipped) already there, \(failed) failed"
+                + (self.cancelled ? " (stopped early)" : "")
+                + (firstError.isEmpty ? "." : ". First problem: \(firstError)")
+                + "\nFiles app > On My iPhone > Pak Tool > \(self.pakName)"
+            DispatchQueue.main.async {
+                self.unpacking = false
+                self.finishedText = summary
+            }
+        }
+    }
+}
+
+// MARK: views
+
+struct FolderView: View {
+    @ObservedObject var model: Model
+    let node: Node
+    let path: String
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(node.sortedChildren) { child in
+                    if child.isFolder {
+                        NavigationLink {
+                            FolderView(model: model, node: child,
+                                       path: path.isEmpty ? child.name : path + "/" + child.name)
+                        } label: {
+                            HStack {
+                                Image(systemName: "folder")
+                                VStack(alignment: .leading) {
+                                    Text(child.name)
+                                    Text("\(child.files) files, \(sizeText(child.bytes))")
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                    } else {
+                        HStack {
+                            Image(systemName: "doc")
+                            Text(child.name).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Text(sizeText(child.bytes)).font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                }
+            } footer: {
+                Text("\(node.files) files, \(sizeText(node.bytes)) in this folder")
+            }
+        }
+        .navigationTitle(path.isEmpty ? "Pak contents" : node.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("Unpack this folder") { model.unpack(node, folderPath: path) }
+                    .disabled(model.unpacking)
+            }
+        }
+    }
+}
+
+struct ContentView: View {
+    @StateObject var model = Model()
+    @State private var picking = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let root = model.root, let pak = model.pak {
+                    VStack(spacing: 0) {
+                        Text("Pak version \(pak.version), \(root.files) files, \(sizeText(root.bytes))")
+                            .font(.caption).foregroundColor(.secondary).padding(6)
+                        FolderView(model: model, node: root, path: "")
+                    }
+                } else if model.loading {
+                    ProgressView("Reading the pak index...")
+                } else {
+                    VStack(spacing: 16) {
+                        Image(systemName: "shippingbox").font(.system(size: 56))
+                        Text("Pak Tool").font(.title)
+                        Text("Open an Unreal Engine .pak file, browse it and unpack folders into the Files app.")
+                            .multilineTextAlignment(.center).foregroundColor(.secondary)
+                        if let err = model.errorText {
+                            Text(err).foregroundColor(.red).multilineTextAlignment(.center)
+                        }
+                    }.padding()
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Open pak") { picking = true }
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
+            switch result {
+            case .success(let url): model.open(url)
+            case .failure(let err): model.errorText = err.localizedDescription
+            }
+        }
+        .sheet(isPresented: .constant(model.unpacking || model.finishedText != nil)) {
+            VStack(spacing: 16) {
+                if model.unpacking {
+                    ProgressView()
+                    Text(model.statusText).multilineTextAlignment(.center)
+                    Button("Stop") { model.cancel() }
+                } else if let text = model.finishedText {
+                    Image(systemName: "checkmark.circle").font(.system(size: 44))
+                    Text(text).multilineTextAlignment(.center)
+                    Button("Done") { model.finishedText = nil }
+                }
+            }
+            .padding()
+            .presentationDetents([.medium])
+            .interactiveDismissDisabled(true)
+        }
+    }
+}
+
+@main
+struct PakToolApp: App {
+    var body: some Scene {
+        WindowGroup { ContentView() }
+    }
+}

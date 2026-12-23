@@ -1,0 +1,26 @@
+name: iOS build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the pak parser against real sample paks
+        run: |
+          git clone --depth 1 https://github.com/trumank/repak.git "$RUNNER_TEMP/repak"
+          swiftc -O -swift-version 5 Sources/Pak.swift tests/main.swift -o "$RUNNER_TEMP/selftest"
+          "$RUNNER_TEMP/selftest" "$RUNNER_TEMP/repak/repak/tests/pack/root" "$RUNNER_TEMP"/repak/repak/tests/packs/*.pak
+
+      - name: Build the app
+        run: ./build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PakTool-ios-unsigned-ipa
+          path: build/PakTool-unsigned.ipa
