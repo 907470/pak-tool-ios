@@ -16,6 +16,28 @@ if SoundExtract.ogg(in: fakeUexp) == fakeOgg && SoundExtract.ogg(in: [UInt8](rep
     exit(1)
 }
 
+// Audio found by walking Ogg pages, with a header that lies about the size, and plain WAV.
+func page(_ type: UInt8, _ body: [UInt8]) -> [UInt8] {
+    var p: [UInt8] = Array("OggS".utf8) + [0, type] + [UInt8](repeating: 0, count: 8)
+    p += [1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 1, UInt8(body.count)]
+    return p + body
+}
+let pages: [UInt8] = page(2, [UInt8](repeating: 5, count: 40)) + page(4, [UInt8](repeating: 6, count: 30))
+var odd: [UInt8] = [UInt8](repeating: 1, count: 100) + le32(7) + le32(9) + le32(3) + pages + [UInt8](repeating: 2, count: 12)
+if let a = SoundExtract.audio(in: odd), a.ext == "ogg", a.data == pages {
+    print("PASS audio by pages")
+} else {
+    print("FAIL audio by pages")
+    exit(1)
+}
+odd = [UInt8](repeating: 1, count: 50) + Array("RIFF".utf8) + le32(8) + Array("WAVE".utf8) + [1, 2, 3, 4] + [UInt8](repeating: 9, count: 9)
+if let a = SoundExtract.audio(in: odd), a.ext == "wav", a.data.count == 16 {
+    print("PASS audio wav")
+} else {
+    print("FAIL audio wav")
+    exit(1)
+}
+
 // Texture decoding on a synthetic 8x8 DXT5 texture (solid red, opaque), one inline mip.
 var tex: [UInt8] = [UInt8](repeating: 1, count: 20)
 tex += le32(8) + le32(8) + le32(1) + le32(8) + Array("PF_DXT5".utf8) + [0]

@@ -216,8 +216,9 @@ final class Model: ObservableObject {
                 if (convert || convertTex) && lower.hasSuffix(".uexp") {
                     let stemRel = String(rel.dropLast(5))
                     let oggTarget = target.deletingPathExtension().appendingPathExtension("ogg")
+                    let wavTarget = target.deletingPathExtension().appendingPathExtension("wav")
                     let pngTarget = target.deletingPathExtension().appendingPathExtension("png")
-                    if convert && fm.fileExists(atPath: oggTarget.path) {
+                    if convert && (fm.fileExists(atPath: oggTarget.path) || fm.fileExists(atPath: wavTarget.path)) {
                         soundBases.insert(stemRel)
                         skipped += 1
                         bytes += e.uncompressed
@@ -230,8 +231,8 @@ final class Model: ObservableObject {
                         if convertTex && fm.fileExists(atPath: pngTarget.path) {
                             textureBases.insert(stemRel)
                             skipped += 1
-                        } else if convert, let ogg = SoundExtract.ogg(in: raw) {
-                            try writeData(Data(ogg), to: oggTarget)
+                        } else if convert, let sound = SoundExtract.audio(in: raw) {
+                            try writeData(Data(sound.data), to: sound.ext == "wav" ? wavTarget : oggTarget)
                             soundBases.insert(stemRel)
                             converted += 1
                         } else if convertTex, let tex = decodeTex(stemRel, raw), let png = TextureExtract.png(tex) {
