@@ -33,6 +33,24 @@ if let t = TextureExtract.decode(uexp: tex, bulk: nil), t.width == 8, t.height =
     exit(1)
 }
 
+// MM layout routing.
+let layoutCases: [(String, String)] = [
+    ("ManicMiners/Content/Textures/Interface/Buttons/Go.uasset", "MM/textures/Interface/Buttons/Go.uasset"),
+    ("ManicMiners/Content/Sounds/Music/LRR-Master/A.uexp", "MM/sound/Music/LRR-Master/A.uexp"),
+    ("ManicMiners/Content/Meshes/Miners/Chief.uasset", "MM/meshes/Miners/Chief.uasset"),
+    ("Engine/Config/Base.ini", "MM/raw/Engine/Config/Base.ini"),
+    ("ManicMiners/Content/Classes/Foo.uasset", "MM/raw/ManicMiners/Content/Classes/Foo.uasset"),
+]
+for (input, expected) in layoutCases where MMLayout.path(for: input, organize: true, pakName: "X") != expected {
+    print("FAIL layout", input)
+    exit(1)
+}
+if MMLayout.path(for: "A/b.txt", organize: false, pakName: "X") != "X/A/b.txt" {
+    print("FAIL layout (off)")
+    exit(1)
+}
+print("PASS layout")
+
 let args = CommandLine.arguments
 if args.count < 3 {
     print("usage: selftest <expected-files-dir> <pak>...")

@@ -79,6 +79,7 @@ final class Model: ObservableObject {
     @Published var loading = false
     @Published var convertSounds = true
     @Published var convertTextures = true
+    @Published var organize = true
 
     // unpacking
     @Published var unpacking = false
@@ -138,12 +139,14 @@ final class Model: ObservableObject {
         guard let pak = pak else { return }
         let convert = convertSounds
         let convertTex = convertTextures
+        let organized = organize
+        let name = pakName
         // .uexp files first, so their .uasset partners can be skipped when they turn out to be sounds
         let files = node.allFiles().sorted {
             ($0.0.lowercased().hasSuffix(".uexp") ? 0 : 1) < ($1.0.lowercased().hasSuffix(".uexp") ? 0 : 1)
         }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let base = docs.appendingPathComponent(pakName, isDirectory: true)
+        let base = docs
         let total = files.reduce(UInt64(0)) { $0 + $1.1.uncompressed }
         cancelled = false
         unpacking = true
@@ -188,7 +191,9 @@ final class Model: ObservableObject {
                 let lower = rel.lowercased()
                 let full = folderPath.isEmpty ? rel : folderPath + "/" + rel
                 var target = base
-                for part in full.split(separator: "/") { target.appendPathComponent(String(part)) }
+                for part in MMLayout.path(for: full, organize: organized, pakName: name).split(separator: "/") {
+                    target.appendPathComponent(String(part))
+                }
 
                 // The .uasset next to a converted sound adds nothing.
                 if lower.hasSuffix(".uasset") || lower.hasSuffix(".ubulk") {
@@ -268,12 +273,17 @@ final class Model: ObservableObject {
                     if firstError.isEmpty { firstError = error.localizedDescription }
                 }
             }
+            if organized && !self.cancelled {
+                let readme = base.appendingPathComponent("MM/media/movies/README.txt")
+                try? fm.createDirectory(at: readme.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? MMLayout.moviesReadme.write(to: readme, atomically: true, encoding: .utf8)
+            }
             let summary = "Unpacked \(done) files"
                 + (converted > 0 ? ", converted \(converted) sounds and pictures" : "")
                 + ", skipped \(skipped) already there, \(failed) failed"
                 + (self.cancelled ? " (stopped early)" : "")
                 + (firstError.isEmpty ? "." : ". First problem: \(firstError)")
-                + "\nFiles app > On My iPhone > Pak Tool > \(self.pakName)"
+                + "\nFiles app > On My iPhone > Pak Tool > " + (organized ? "MM" : self.pakName)
             DispatchQueue.main.async {
                 self.unpacking = false
                 self.finishedText = summary
@@ -294,6 +304,7 @@ struct FolderView: View {
             Section {
                 Toggle("Save sounds as playable .ogg files", isOn: $model.convertSounds)
                 Toggle("Save textures as .png pictures", isOn: $model.convertTextures)
+                Toggle("Sort into MM folders (textures, sound, meshes...)", isOn: $model.organize)
             }
             Section {
                 ForEach(node.sortedChildren) { child in

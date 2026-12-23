@@ -14,7 +14,7 @@ jobs:
       - name: Check the pak parser against real sample paks
         run: |
           git clone --depth 1 https://github.com/trumank/repak.git "$RUNNER_TEMP/repak"
-          swiftc -O -swift-version 5 Sources/Pak.swift Sources/Sounds.swift Sources/Textures.swift tests/main.swift -o "$RUNNER_TEMP/selftest"
+          swiftc -O -swift-version 5 Sources/Pak.swift Sources/Sounds.swift Sources/Textures.swift Sources/Layout.swift tests/main.swift -o "$RUNNER_TEMP/selftest"
           "$RUNNER_TEMP/selftest" "$RUNNER_TEMP/repak/repak/tests/pack/root" "$RUNNER_TEMP"/repak/repak/tests/packs/*.pak
 
       - name: Build the app
