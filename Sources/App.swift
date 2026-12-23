@@ -84,6 +84,24 @@ final class Model: ObservableObject {
     @Published var finishedText: String?
     private var cancelled = false
     private var scopedURL: URL?
+    private var folderScope: URL?
+    @Published var candidates: [URL] = []
+
+    /// The user picked the folder that holds the pak(s); find them inside it.
+    func openFolder(_ folder: URL) {
+        if let old = folderScope { old.stopAccessingSecurityScopedResource() }
+        folderScope = folder.startAccessingSecurityScopedResource() ? folder : nil
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let paks = files.filter { $0.pathExtension.lowercased() == "pak" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        if paks.isEmpty {
+            errorText = "No .pak files were found in that folder."
+        } else if paks.count == 1 {
+            open(paks[0])
+        } else {
+            candidates = paks
+        }
+    }
 
     func open(_ url: URL) {
         if let old = scopedURL { old.stopAccessingSecurityScopedResource() }
@@ -232,9 +250,12 @@ struct FolderView: View {
     }
 }
 
+let pakType = UTType(importedAs: "io.github.907470.pak", conformingTo: .data)
+
 struct ContentView: View {
     @StateObject var model = Model()
     @State private var picking = false
+    @State private var pickFolder = false
 
     var body: some View {
         NavigationStack {
@@ -247,6 +268,13 @@ struct ContentView: View {
                     }
                 } else if model.loading {
                     ProgressView("Reading the pak index...")
+                } else if !model.candidates.isEmpty {
+                    List(model.candidates, id: \.self) { u in
+                        Button(u.lastPathComponent) {
+                            model.candidates = []
+                            model.open(u)
+                        }
+                    }
                 } else {
                     VStack(spacing: 16) {
                         Image(systemName: "shippingbox").font(.system(size: 56))
@@ -261,17 +289,30 @@ struct ContentView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Open pak") { picking = true }
+                    Menu("Open") {
+                        Button("Choose a .pak file") {
+                            pickFolder = false
+                            picking = true
+                        }
+                        Button("Choose the folder that holds it") {
+                            pickFolder = true
+                            picking = true
+                        }
+                    }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
+        .fileImporter(isPresented: $picking,
+                      allowedContentTypes: pickFolder ? [.folder] : [.item, .data, pakType]) { result in
             switch result {
-            case .success(let url): model.open(url)
-            case .failure(let err): model.errorText = err.localizedDescription
+            case .success(let url):
+                if pickFolder { model.openFolder(url) } else { model.open(url) }
+            case .failure(let err):
+                model.errorText = err.localizedDescription
             }
         }
+        .onOpenURL { url in model.open(url) }
         .sheet(isPresented: .constant(model.unpacking || model.finishedText != nil)) {
             VStack(spacing: 16) {
                 if model.unpacking {
