@@ -16,6 +16,23 @@ if SoundExtract.ogg(in: fakeUexp) == fakeOgg && SoundExtract.ogg(in: [UInt8](rep
     exit(1)
 }
 
+// Texture decoding on a synthetic 8x8 DXT5 texture (solid red, opaque), one inline mip.
+var tex: [UInt8] = [UInt8](repeating: 1, count: 20)
+tex += le32(8) + le32(8) + le32(1) + le32(8) + Array("PF_DXT5".utf8) + [0]
+tex += le32(0) + le32(1)                       // FirstMip, NumMips
+tex += le32(1) + le32(0x48) + le32(64) + le32(64) + le32(0) + le32(0)
+var block: [UInt8] = [255, 0, 0, 0, 0, 0, 0, 0, 0x00, 0xF8, 0, 0, 0, 0, 0, 0]
+for _ in 0..<4 { tex += block }
+tex += le32(8) + le32(8) + le32(1)
+block = []
+if let t = TextureExtract.decode(uexp: tex, bulk: nil), t.width == 8, t.height == 8,
+   t.rgba[0] == 255, t.rgba[1] == 0, t.rgba[2] == 0, t.rgba[3] == 255, TextureExtract.png(t) != nil {
+    print("PASS texture decode")
+} else {
+    print("FAIL texture decode")
+    exit(1)
+}
+
 let args = CommandLine.arguments
 if args.count < 3 {
     print("usage: selftest <expected-files-dir> <pak>...")

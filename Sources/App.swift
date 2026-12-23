@@ -78,6 +78,7 @@ final class Model: ObservableObject {
     @Published var errorText: String?
     @Published var loading = false
     @Published var convertSounds = true
+    @Published var convertTextures = true
 
     // unpacking
     @Published var unpacking = false
@@ -136,6 +137,7 @@ final class Model: ObservableObject {
     func unpack(_ node: Node, folderPath: String) {
         guard let pak = pak else { return }
         let convert = convertSounds
+        let convertTex = convertTextures
         // .uexp files first, so their .uasset partners can be skipped when they turn out to be sounds
         let files = node.allFiles().sorted {
             ($0.0.lowercased().hasSuffix(".uexp") ? 0 : 1) < ($1.0.lowercased().hasSuffix(".uexp") ? 0 : 1)
@@ -157,6 +159,8 @@ final class Model: ObservableObject {
             var bytes: UInt64 = 0
             var lastUpdate = Date.distantPast
             var soundBases = Set<String>()
+            var textureBases = Set<String>()
+            let byPath = Dictionary(files.map { ($0.0.lowercased(), $0.1) }, uniquingKeysWith: { a, _ in a })
 
             func tick() {
                 if Date().timeIntervalSince(lastUpdate) > 0.5 {
@@ -164,6 +168,15 @@ final class Model: ObservableObject {
                     let text = "\(done + converted + skipped + failed) of \(files.count) files, \(sizeText(bytes)) of \(sizeText(total))"
                     DispatchQueue.main.async { self.statusText = text }
                 }
+            }
+            func decodeTex(_ stemRel: String, _ raw: [UInt8]) -> DecodedTexture? {
+                var bulk: [UInt8]?
+                if let be = byPath[(stemRel + ".ubulk").lowercased()] {
+                    var bd = Data()
+                    try? pak.extract(be) { bd.append($0) }
+                    bulk = [UInt8](bd)
+                }
+                return TextureExtract.decode(uexp: raw, bulk: bulk)
             }
             func writeData(_ d: Data, to url: URL) throws {
                 try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -178,16 +191,21 @@ final class Model: ObservableObject {
                 for part in full.split(separator: "/") { target.appendPathComponent(String(part)) }
 
                 // The .uasset next to a converted sound adds nothing.
-                if convert && lower.hasSuffix(".uasset") && soundBases.contains(String(rel.dropLast(7))) {
-                    bytes += e.uncompressed
-                    continue
+                if lower.hasSuffix(".uasset") || lower.hasSuffix(".ubulk") {
+                    let stem = String(rel.dropLast(lower.hasSuffix(".uasset") ? 7 : 6))
+                    if (convert && soundBases.contains(stem)) || (convertTex && textureBases.contains(stem)) {
+                        bytes += e.uncompressed
+                        continue
+                    }
                 }
 
                 // Sounds: keep only the Ogg audio.
-                if convert && lower.hasSuffix(".uexp") {
+                if (convert || convertTex) && lower.hasSuffix(".uexp") {
+                    let stemRel = String(rel.dropLast(5))
                     let oggTarget = target.deletingPathExtension().appendingPathExtension("ogg")
-                    if fm.fileExists(atPath: oggTarget.path) {
-                        soundBases.insert(String(rel.dropLast(5)))
+                    let pngTarget = target.deletingPathExtension().appendingPathExtension("png")
+                    if convert && fm.fileExists(atPath: oggTarget.path) {
+                        soundBases.insert(stemRel)
                         skipped += 1
                         bytes += e.uncompressed
                         continue
@@ -195,9 +213,17 @@ final class Model: ObservableObject {
                     do {
                         var data = Data()
                         try pak.extract(e) { data.append($0) }
-                        if let ogg = SoundExtract.ogg(in: [UInt8](data)) {
+                        let raw = [UInt8](data)
+                        if convertTex && fm.fileExists(atPath: pngTarget.path) {
+                            textureBases.insert(stemRel)
+                            skipped += 1
+                        } else if convert, let ogg = SoundExtract.ogg(in: raw) {
                             try writeData(Data(ogg), to: oggTarget)
-                            soundBases.insert(String(rel.dropLast(5)))
+                            soundBases.insert(stemRel)
+                            converted += 1
+                        } else if convertTex, let tex = decodeTex(stemRel, raw), let png = TextureExtract.png(tex) {
+                            try writeData(png, to: pngTarget)
+                            textureBases.insert(stemRel)
                             converted += 1
                         } else {
                             try writeData(data, to: target)
@@ -243,7 +269,7 @@ final class Model: ObservableObject {
                 }
             }
             let summary = "Unpacked \(done) files"
-                + (converted > 0 ? ", saved \(converted) sounds as .ogg" : "")
+                + (converted > 0 ? ", converted \(converted) sounds and pictures" : "")
                 + ", skipped \(skipped) already there, \(failed) failed"
                 + (self.cancelled ? " (stopped early)" : "")
                 + (firstError.isEmpty ? "." : ". First problem: \(firstError)")
@@ -267,6 +293,7 @@ struct FolderView: View {
         List {
             Section {
                 Toggle("Save sounds as playable .ogg files", isOn: $model.convertSounds)
+                Toggle("Save textures as .png pictures", isOn: $model.convertTextures)
             }
             Section {
                 ForEach(node.sortedChildren) { child in
