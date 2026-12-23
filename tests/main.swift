@@ -47,6 +47,15 @@ var block: [UInt8] = [255, 0, 0, 0, 0, 0, 0, 0, 0x00, 0xF8, 0, 0, 0, 0, 0, 0]
 for _ in 0..<4 { tex += block }
 tex += le32(8) + le32(8) + le32(1)
 block = []
+// BC5: one block with red 255 / green 0 everywhere decodes to red 255, green 0.
+var bc5blk: [UInt8] = [255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0]
+if let px = TextureExtract.pixels(format: "PF_BC5", data: bc5blk, w: 4, h: 4), px[0] == 255, px[1] == 0, px[3] == 255 {
+    print("PASS bc5")
+} else {
+    print("FAIL bc5")
+    exit(1)
+}
+bc5blk = []
 if let t = TextureExtract.decode(uexp: tex, bulk: nil), t.width == 8, t.height == 8,
    t.rgba[0] == 255, t.rgba[1] == 0, t.rgba[2] == 0, t.rgba[3] == 255, TextureExtract.png(t) != nil {
     print("PASS texture decode")

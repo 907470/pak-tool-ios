@@ -241,7 +241,10 @@ final class Model: ObservableObject {
                             converted += 1
                         } else {
                             try writeData(data, to: isLeftover ? rawURL : target)
-                            if isLeftover && raw.count > 2000 { unconverted.append((full, raw.count)) }
+                            if isLeftover && raw.count > 2000 {
+                                let why = routed.hasPrefix("MM/textures/") ? TextureExtract.describe(uexp: raw) : "no audio found"
+                                unconverted.append((full + "  [" + why + "]", raw.count))
+                            }
                             done += 1
                         }
                     } catch {
@@ -285,7 +288,7 @@ final class Model: ObservableObject {
                 }
             }
             if organized && !self.cancelled {
-                var report = "Converted \(converted) sounds and pictures.\n"
+                var report = "This run: converted \(converted) sounds and pictures, \(skipped) were already done.\n"
                 report += "Leftover Unreal files from the sound and texture folders are in MM/raw.\n"
                 report += "Files over 2 KB that could not be converted (\(unconverted.count)):\n"
                 for (path, size) in unconverted.prefix(500) { report += "\(size)\t\(path)\n" }

@@ -75,6 +75,12 @@ enum TextureExtract {
         switch format {
         case "PF_DXT5": return d.count >= blocks(w, h) * 16 ? bc(d, w, h, 16, alpha: true) : nil
         case "PF_DXT1": return d.count >= blocks(w, h) * 8 ? bc(d, w, h, 8, alpha: false) : nil
+        case "PF_BC5": return d.count >= blocks(w, h) * 16 ? bc5(d, w, h) : nil
+        case "PF_G8":
+            if d.count < w * h { return nil }
+            var out = [UInt8](repeating: 255, count: w * h * 4)
+            for i in 0..<(w * h) { out[i * 4] = d[i]; out[i * 4 + 1] = d[i]; out[i * 4 + 2] = d[i] }
+            return out
         case "PF_B8G8R8A8":
             if d.count < w * h * 4 { return nil }
             var out = d
@@ -138,6 +144,67 @@ enum TextureExtract {
             }
         }
         return out
+    }
+
+    /// BC5 (two-channel, used for normal maps): red and green are stored, blue is rebuilt.
+    private static func bc5(_ d: [UInt8], _ w: Int, _ h: Int) -> [UInt8] {
+        var out = [UInt8](repeating: 255, count: w * h * 4)
+        let bw = max(1, (w + 3) / 4), bh = max(1, (h + 3) / 4)
+        func channel(_ p: Int) -> [Int] {
+            let a0 = Int(d[p]), a1 = Int(d[p + 1])
+            var al = [a0, a1, 0, 0, 0, 0, 0, 0]
+            if a0 > a1 { for i in 1..<7 { al[i + 1] = ((7 - i) * a0 + i * a1) / 7 } }
+            else {
+                for i in 1..<5 { al[i + 1] = ((5 - i) * a0 + i * a1) / 5 }
+                al[6] = 0; al[7] = 255
+            }
+            var bits: UInt64 = 0
+            for i in 0..<6 { bits |= UInt64(d[p + 2 + i]) << UInt64(8 * i) }
+            return (0..<16).map { al[Int((bits >> UInt64(3 * $0)) & 7)] }
+        }
+        var p = 0
+        for by in 0..<bh {
+            for bx in 0..<bw {
+                let r = channel(p), g = channel(p + 8)
+                for py in 0..<4 {
+                    for px in 0..<4 {
+                        let x = bx * 4 + px, y = by * 4 + py
+                        if x >= w || y >= h { continue }
+                        let k = py * 4 + px
+                        let nx = Double(r[k]) / 127.5 - 1, ny = Double(g[k]) / 127.5 - 1
+                        let nz = (max(0, 1 - nx * nx - ny * ny)).squareRoot()
+                        let o = (y * w + x) * 4
+                        out[o] = UInt8(r[k]); out[o + 1] = UInt8(g[k])
+                        out[o + 2] = UInt8(max(0, min(255, (nz + 1) * 127.5)))
+                    }
+                }
+                p += 16
+            }
+        }
+        return out
+    }
+
+    /// A one-line description of a texture file, for the report when it cannot be converted.
+    static func describe(uexp b: [UInt8]) -> String {
+        var p = 12
+        while p + 3 < b.count {
+            if b[p] == 0x50 && b[p + 1] == 0x46 && b[p + 2] == 0x5F, let len = le32(b, p - 4), len > 4, len < 40,
+               p + len <= b.count, b[p + len - 1] == 0 {
+                let format = String(decoding: b[p..<(p + len - 1)], as: UTF8.self)
+                var s = "format=\(format)"
+                var o = p + len
+                if let nm = le32(b, o + 4) {
+                    s += " mips=\(nm)"
+                    o += 8
+                    if let fl = le32(b, o + 4), let cnt = le32(b, o + 8) {
+                        s += String(format: " flags=0x%x count=%d", fl, cnt)
+                    }
+                }
+                return s
+            }
+            p += 1
+        }
+        return "no PF_ format found"
     }
 
     /// PNG file bytes for a decoded texture.
