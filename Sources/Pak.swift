@@ -378,6 +378,11 @@ final class Pak {
 
     /// Writes the file's contents to `out`. `onBytes` is called as data is written.
     func extract(_ e: PakEntry, to out: FileHandle, onBytes: (Int) -> Void = { _ in }) throws {
+        try extract(e, onBytes: onBytes) { try out.write(contentsOf: $0) }
+    }
+
+    /// Hands the file's contents to `sink` in pieces, in order.
+    func extract(_ e: PakEntry, onBytes: (Int) -> Void = { _ in }, sink: (Data) throws -> Void) throws {
         if e.encrypted { throw PakError("\(e.path) is encrypted. Encrypted paks are not supported yet.") }
         if e.uncompressed == 0 { return }
         // Work out where the data starts: the record has its own header first.
@@ -409,7 +414,7 @@ final class Pak {
                 let take = Int(min(UInt64(1 << 20), remaining))
                 let buf = try read(at: pos, count: take)
                 if buf.count != take { throw PakError("The pak is truncated inside \(e.path).") }
-                try out.write(contentsOf: Data(buf))
+                try sink(Data(buf))
                 written += UInt64(take)
                 pos += UInt64(take)
                 remaining -= UInt64(take)
@@ -437,7 +442,7 @@ final class Pak {
                 if buf.count != size { throw PakError("The pak is truncated inside \(e.path).") }
                 let cap = e.blockSize > 0 ? Int(e.blockSize) : Int(min(e.uncompressed, 1 << 28))
                 let piece = try decompress(name, buf, capacity: cap)
-                try out.write(contentsOf: Data(piece))
+                try sink(Data(piece))
                 written += UInt64(piece.count)
                 onBytes(piece.count)
             }

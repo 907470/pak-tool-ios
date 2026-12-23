@@ -3,6 +3,19 @@
 //   selftest <dir with the original files> <pak> [<pak> ...]
 import Foundation
 
+// Sound extraction on a synthetic cooked SoundWave: junk, bulk header, Ogg data, trailer.
+func le32(_ v: Int) -> [UInt8] { [UInt8(v & 255), UInt8((v >> 8) & 255), UInt8((v >> 16) & 255), UInt8((v >> 24) & 255)] }
+let fakeOgg: [UInt8] = Array("OggS".utf8) + [UInt8](repeating: 7, count: 996)
+var fakeUexp: [UInt8] = [UInt8](repeating: 1, count: 130)
+fakeUexp += le32(0x48) + le32(fakeOgg.count) + le32(fakeOgg.count) + le32(0x399) + le32(0)
+fakeUexp += fakeOgg + [UInt8](repeating: 2, count: 20)
+if SoundExtract.ogg(in: fakeUexp) == fakeOgg && SoundExtract.ogg(in: [UInt8](repeating: 9, count: 500)) == nil {
+    print("PASS sound extraction")
+} else {
+    print("FAIL sound extraction")
+    exit(1)
+}
+
 let args = CommandLine.arguments
 if args.count < 3 {
     print("usage: selftest <expected-files-dir> <pak>...")

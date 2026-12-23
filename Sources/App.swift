@@ -77,6 +77,7 @@ final class Model: ObservableObject {
     @Published var pakName = ""
     @Published var errorText: String?
     @Published var loading = false
+    @Published var convertSounds = true
 
     // unpacking
     @Published var unpacking = false
@@ -134,7 +135,11 @@ final class Model: ObservableObject {
 
     func unpack(_ node: Node, folderPath: String) {
         guard let pak = pak else { return }
-        let files = node.allFiles()
+        let convert = convertSounds
+        // .uexp files first, so their .uasset partners can be skipped when they turn out to be sounds
+        let files = node.allFiles().sorted {
+            ($0.0.lowercased().hasSuffix(".uexp") ? 0 : 1) < ($1.0.lowercased().hasSuffix(".uexp") ? 0 : 1)
+        }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let base = docs.appendingPathComponent(pakName, isDirectory: true)
         let total = files.reduce(UInt64(0)) { $0 + $1.1.uncompressed }
@@ -143,18 +148,70 @@ final class Model: ObservableObject {
         finishedText = nil
         statusText = "Starting..."
         DispatchQueue.global(qos: .userInitiated).async {
+            let fm = FileManager.default
             var done = 0
+            var converted = 0
             var skipped = 0
             var failed = 0
             var firstError = ""
             var bytes: UInt64 = 0
             var lastUpdate = Date.distantPast
+            var soundBases = Set<String>()
+
+            func tick() {
+                if Date().timeIntervalSince(lastUpdate) > 0.5 {
+                    lastUpdate = Date()
+                    let text = "\(done + converted + skipped + failed) of \(files.count) files, \(sizeText(bytes)) of \(sizeText(total))"
+                    DispatchQueue.main.async { self.statusText = text }
+                }
+            }
+            func writeData(_ d: Data, to url: URL) throws {
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try d.write(to: url, options: .atomic)
+            }
+
             for (rel, e) in files {
                 if self.cancelled { break }
+                let lower = rel.lowercased()
                 let full = folderPath.isEmpty ? rel : folderPath + "/" + rel
                 var target = base
                 for part in full.split(separator: "/") { target.appendPathComponent(String(part)) }
-                let fm = FileManager.default
+
+                // The .uasset next to a converted sound adds nothing.
+                if convert && lower.hasSuffix(".uasset") && soundBases.contains(String(rel.dropLast(7))) {
+                    bytes += e.uncompressed
+                    continue
+                }
+
+                // Sounds: keep only the Ogg audio.
+                if convert && lower.hasSuffix(".uexp") {
+                    let oggTarget = target.deletingPathExtension().appendingPathExtension("ogg")
+                    if fm.fileExists(atPath: oggTarget.path) {
+                        soundBases.insert(String(rel.dropLast(5)))
+                        skipped += 1
+                        bytes += e.uncompressed
+                        continue
+                    }
+                    do {
+                        var data = Data()
+                        try pak.extract(e) { data.append($0) }
+                        if let ogg = SoundExtract.ogg(in: [UInt8](data)) {
+                            try writeData(Data(ogg), to: oggTarget)
+                            soundBases.insert(String(rel.dropLast(5)))
+                            converted += 1
+                        } else {
+                            try writeData(data, to: target)
+                            done += 1
+                        }
+                    } catch {
+                        failed += 1
+                        if firstError.isEmpty { firstError = error.localizedDescription }
+                    }
+                    bytes += e.uncompressed
+                    tick()
+                    continue
+                }
+
                 if let attrs = try? fm.attributesOfItem(atPath: target.path),
                    let size = attrs[.size] as? UInt64, size == e.uncompressed {
                     skipped += 1
@@ -169,11 +226,7 @@ final class Model: ObservableObject {
                     do {
                         try pak.extract(e, to: out) { n in
                             bytes += UInt64(n)
-                            if Date().timeIntervalSince(lastUpdate) > 0.5 {
-                                lastUpdate = Date()
-                                let text = "\(done + skipped + failed) of \(files.count) files, \(sizeText(bytes)) of \(sizeText(total))"
-                                DispatchQueue.main.async { self.statusText = text }
-                            }
+                            tick()
                         }
                         try out.close()
                     } catch {
@@ -189,7 +242,9 @@ final class Model: ObservableObject {
                     if firstError.isEmpty { firstError = error.localizedDescription }
                 }
             }
-            let summary = "Unpacked \(done) files, skipped \(skipped) already there, \(failed) failed"
+            let summary = "Unpacked \(done) files"
+                + (converted > 0 ? ", saved \(converted) sounds as .ogg" : "")
+                + ", skipped \(skipped) already there, \(failed) failed"
                 + (self.cancelled ? " (stopped early)" : "")
                 + (firstError.isEmpty ? "." : ". First problem: \(firstError)")
                 + "\nFiles app > On My iPhone > Pak Tool > \(self.pakName)"
@@ -210,6 +265,9 @@ struct FolderView: View {
 
     var body: some View {
         List {
+            Section {
+                Toggle("Save sounds as playable .ogg files", isOn: $model.convertSounds)
+            }
             Section {
                 ForEach(node.sortedChildren) { child in
                     if child.isFolder {
