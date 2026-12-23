@@ -163,6 +163,7 @@ final class Model: ObservableObject {
             var lastUpdate = Date.distantPast
             var soundBases = Set<String>()
             var textureBases = Set<String>()
+            var unconverted: [(String, Int)] = []
             let byPath = Dictionary(files.map { ($0.0.lowercased(), $0.1) }, uniquingKeysWith: { a, _ in a })
 
             func tick() {
@@ -194,6 +195,13 @@ final class Model: ObservableObject {
                 for part in MMLayout.path(for: full, organize: organized, pakName: name).split(separator: "/") {
                     target.appendPathComponent(String(part))
                 }
+
+                // Unreal files left over in the sound and texture folders go to MM/raw instead.
+                let routed = MMLayout.path(for: full, organize: organized, pakName: name)
+                var rawURL = base
+                for part in ("MM/raw/" + full).split(separator: "/") { rawURL.appendPathComponent(String(part)) }
+                let isLeftover = organized && (routed.hasPrefix("MM/sound/") || routed.hasPrefix("MM/textures/"))
+                    && (lower.hasSuffix(".uasset") || lower.hasSuffix(".uexp") || lower.hasSuffix(".ubulk"))
 
                 // The .uasset next to a converted sound adds nothing.
                 if lower.hasSuffix(".uasset") || lower.hasSuffix(".ubulk") {
@@ -231,7 +239,8 @@ final class Model: ObservableObject {
                             textureBases.insert(stemRel)
                             converted += 1
                         } else {
-                            try writeData(data, to: target)
+                            try writeData(data, to: isLeftover ? rawURL : target)
+                            if isLeftover && raw.count > 2000 { unconverted.append((full, raw.count)) }
                             done += 1
                         }
                     } catch {
@@ -243,6 +252,7 @@ final class Model: ObservableObject {
                     continue
                 }
 
+                if isLeftover { target = rawURL }
                 if let attrs = try? fm.attributesOfItem(atPath: target.path),
                    let size = attrs[.size] as? UInt64, size == e.uncompressed {
                     skipped += 1
@@ -274,6 +284,11 @@ final class Model: ObservableObject {
                 }
             }
             if organized && !self.cancelled {
+                var report = "Converted \(converted) sounds and pictures.\n"
+                report += "Leftover Unreal files from the sound and texture folders are in MM/raw.\n"
+                report += "Files over 2 KB that could not be converted (\(unconverted.count)):\n"
+                for (path, size) in unconverted.prefix(500) { report += "\(size)\t\(path)\n" }
+                try? report.write(to: base.appendingPathComponent("MM/convert-report.txt"), atomically: true, encoding: .utf8)
                 let readme = base.appendingPathComponent("MM/media/movies/README.txt")
                 try? fm.createDirectory(at: readme.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? MMLayout.moviesReadme.write(to: readme, atomically: true, encoding: .utf8)
