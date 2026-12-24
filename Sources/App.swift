@@ -144,9 +144,11 @@ final class Model: ObservableObject {
         let organized = organize
         let name = pakName
         // .uexp files first, so their .uasset partners can be skipped when they turn out to be sounds
-        let files = node.allFiles().sorted {
-            ($0.0.lowercased().hasSuffix(".uexp") ? 0 : 1) < ($1.0.lowercased().hasSuffix(".uexp") ? 0 : 1)
+        func rank(_ p: String) -> Int {
+            let l = p.lowercased()
+            return l.hasSuffix(".ufont") ? 0 : (l.hasSuffix(".uexp") ? 1 : 2)
         }
+        let files = node.allFiles().sorted { rank($0.0) < rank($1.0) }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let base = docs
         let total = files.reduce(UInt64(0)) { $0 + $1.1.uncompressed }
@@ -205,6 +207,40 @@ final class Model: ObservableObject {
                 for part in ("MM/raw/" + full).split(separator: "/") { rawURL.appendPathComponent(String(part)) }
                 let isLeftover = organized && (routed.hasPrefix("MM/sound/") || routed.hasPrefix("MM/textures/"))
                     && (lower.hasSuffix(".uasset") || lower.hasSuffix(".uexp") || lower.hasSuffix(".ubulk"))
+
+                // A .ufont file is the font itself (plain TrueType). Save it as .ttf or .otf.
+                if convertFont && lower.hasSuffix(".ufont") {
+                    let stemRel = String(rel.dropLast(6))
+                    do {
+                        var data = Data()
+                        try pak.extract(e) { data.append($0) }
+                        if let font = FontExtract.font(in: [UInt8](data)) {
+                            let dest = target.deletingPathExtension().appendingPathExtension(font.ext)
+                            if let a = try? fm.attributesOfItem(atPath: dest.path), (a[.size] as? Int) == font.data.count {
+                                skipped += 1
+                            } else {
+                                try writeData(Data(font.data), to: dest)
+                                converted += 1
+                            }
+                            fontBases.insert(stemRel)
+                        } else {
+                            try writeData(data, to: target)
+                            done += 1
+                        }
+                    } catch {
+                        failed += 1
+                        if firstError.isEmpty { firstError = error.localizedDescription }
+                    }
+                    bytes += e.uncompressed
+                    tick()
+                    continue
+                }
+                // The .uasset and .uexp beside a saved font hold only settings.
+                if convertFont && (lower.hasSuffix(".uasset") || lower.hasSuffix(".uexp")),
+                   fontBases.contains(String(rel.dropLast(lower.hasSuffix(".uasset") ? 7 : 5))) {
+                    bytes += e.uncompressed
+                    continue
+                }
 
                 // The .uasset next to a converted sound adds nothing.
                 if lower.hasSuffix(".uasset") || lower.hasSuffix(".ubulk") {

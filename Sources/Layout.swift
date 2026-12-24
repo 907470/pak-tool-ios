@@ -33,6 +33,9 @@ enum MMLayout {
         let parts = pakPath.split(separator: "/").map(String.init)
         if parts.count >= 4, parts[0] == "ManicMiners", parts[1] == "Content" {
             let top = parts[2].lowercased()
+            if top == "textures", parts.count >= 5, parts[3].lowercased() == "fonts" {
+                return "MM/fonts/" + parts[4...].joined(separator: "/")
+            }
             for (from, to) in folders where top == from {
                 return "MM/" + to + "/" + parts[3...].joined(separator: "/")
             }

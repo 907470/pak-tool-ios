@@ -96,6 +96,7 @@ let layoutCases: [(String, String)] = [
     ("ManicMiners/Content/Sounds/Music/LRR-Master/A.uexp", "MM/sound/Music/LRR-Master/A.uexp"),
     ("ManicMiners/Content/Meshes/Miners/Chief.uasset", "MM/meshes/Miners/Chief.uasset"),
     ("ManicMiners/Content/Fonts/Roboto.uexp", "MM/fonts/Roboto.uexp"),
+    ("ManicMiners/Content/Textures/Fonts/Courier.ufont", "MM/fonts/Courier.ufont"),
     ("Engine/Config/Base.ini", "MM/raw/Engine/Config/Base.ini"),
     ("ManicMiners/Content/Classes/Foo.uasset", "MM/raw/ManicMiners/Content/Classes/Foo.uasset"),
 ]
