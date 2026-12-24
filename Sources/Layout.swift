@@ -9,6 +9,7 @@
 //   MM/materials/...  materials (raw)
 //   MM/effects/...    particle effects (raw)
 //   MM/animations/... animations (raw)
+//   MM/fonts/...      fonts, saved as .ttf or .otf
 //   MM/media/movies/  the MP4 cutscenes, named after the original game's AVI files
 //   MM/raw/...        everything else, with its original pak path
 
@@ -23,6 +24,7 @@ enum MMLayout {
         ("materials", "materials"),
         ("effects", "effects"),
         ("animations", "animations"),
+        ("fonts", "fonts"),
     ]
 
     /// The path under the output folder for a pak path.

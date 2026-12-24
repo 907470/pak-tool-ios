@@ -78,6 +78,7 @@ final class Model: ObservableObject {
     @Published var errorText: String?
     @Published var loading = false
     @Published var convertSounds = true
+    @Published var convertFonts = true
     @Published var convertTextures = true
     @Published var organize = true
 
@@ -139,6 +140,7 @@ final class Model: ObservableObject {
         guard let pak = pak else { return }
         let convert = convertSounds
         let convertTex = convertTextures
+        let convertFont = convertFonts
         let organized = organize
         let name = pakName
         // .uexp files first, so their .uasset partners can be skipped when they turn out to be sounds
@@ -163,6 +165,7 @@ final class Model: ObservableObject {
             var lastUpdate = Date.distantPast
             var soundBases = Set<String>()
             var textureBases = Set<String>()
+            var fontBases = Set<String>()
             var unconverted: [(String, Int)] = []
             let byPath = Dictionary(files.map { ($0.0.lowercased(), $0.1) }, uniquingKeysWith: { a, _ in a })
 
@@ -206,18 +209,20 @@ final class Model: ObservableObject {
                 // The .uasset next to a converted sound adds nothing.
                 if lower.hasSuffix(".uasset") || lower.hasSuffix(".ubulk") {
                     let stem = String(rel.dropLast(lower.hasSuffix(".uasset") ? 7 : 6))
-                    if (convert && soundBases.contains(stem)) || (convertTex && textureBases.contains(stem)) {
+                    if (convert && soundBases.contains(stem)) || (convertTex && textureBases.contains(stem)) || (convertFont && fontBases.contains(stem)) {
                         bytes += e.uncompressed
                         continue
                     }
                 }
 
                 // Sounds: keep only the Ogg audio.
-                if (convert || convertTex) && lower.hasSuffix(".uexp") {
+                if (convert || convertTex || convertFont) && lower.hasSuffix(".uexp") {
                     let stemRel = String(rel.dropLast(5))
                     let oggTarget = target.deletingPathExtension().appendingPathExtension("ogg")
                     let wavTarget = target.deletingPathExtension().appendingPathExtension("wav")
                     let pngTarget = target.deletingPathExtension().appendingPathExtension("png")
+                    let ttfTarget = target.deletingPathExtension().appendingPathExtension("ttf")
+                    let otfTarget = target.deletingPathExtension().appendingPathExtension("otf")
                     if convert && (fm.fileExists(atPath: oggTarget.path) || fm.fileExists(atPath: wavTarget.path)) {
                         soundBases.insert(stemRel)
                         skipped += 1
@@ -231,6 +236,9 @@ final class Model: ObservableObject {
                         if convertTex && fm.fileExists(atPath: pngTarget.path) {
                             textureBases.insert(stemRel)
                             skipped += 1
+                        } else if convertFont && (fm.fileExists(atPath: ttfTarget.path) || fm.fileExists(atPath: otfTarget.path)) {
+                            fontBases.insert(stemRel)
+                            skipped += 1
                         } else if convert, let sound = SoundExtract.audio(in: raw) {
                             try writeData(Data(sound.data), to: sound.ext == "wav" ? wavTarget : oggTarget)
                             soundBases.insert(stemRel)
@@ -238,6 +246,10 @@ final class Model: ObservableObject {
                         } else if convertTex, let tex = decodeTex(stemRel, raw), let png = TextureExtract.png(tex) {
                             try writeData(png, to: pngTarget)
                             textureBases.insert(stemRel)
+                            converted += 1
+                        } else if convertFont, let font = FontExtract.font(in: raw) {
+                            try writeData(Data(font.data), to: font.ext == "otf" ? otfTarget : ttfTarget)
+                            fontBases.insert(stemRel)
                             converted += 1
                         } else {
                             try writeData(data, to: isLeftover ? rawURL : target)
@@ -323,6 +335,7 @@ struct FolderView: View {
             Section {
                 Toggle("Save sounds as playable .ogg files", isOn: $model.convertSounds)
                 Toggle("Save textures as .png pictures", isOn: $model.convertTextures)
+                Toggle("Save fonts as .ttf or .otf files", isOn: $model.convertFonts)
                 Toggle("Sort into MM folders (textures, sound, meshes...)", isOn: $model.organize)
             }
             Section {

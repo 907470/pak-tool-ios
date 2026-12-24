@@ -64,11 +64,38 @@ if let t = TextureExtract.decode(uexp: tex, bulk: nil), t.width == 8, t.height =
     exit(1)
 }
 
+// Fonts: a minimal sfnt (two tables) buried in a fake .uexp.
+func be32(_ v: Int) -> [UInt8] { return [UInt8((v >> 24) & 255), UInt8((v >> 16) & 255), UInt8((v >> 8) & 255), UInt8(v & 255)] }
+let headData = [UInt8](repeating: 7, count: 54)
+let cmapData = [UInt8](repeating: 8, count: 10)
+var sfnt: [UInt8] = [0, 1, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0]
+let dirEnd = 12 + 16 * 4
+let tabs: [(String, [UInt8])] = [("OS/2", [1, 2, 3, 4]), ("cmap", cmapData), ("glyf", [5, 5, 5, 5]), ("head", headData)]
+var off = dirEnd
+var body: [UInt8] = []
+for (tag, d) in tabs {
+    sfnt += Array(tag.utf8) + be32(0) + be32(off) + be32(d.count)
+    var padded = d
+    while padded.count % 4 != 0 { padded.append(0) }
+    body += padded
+    off += padded.count
+}
+sfnt += body
+let fakeFont = [UInt8](repeating: 3, count: 40) + sfnt + [UInt8](repeating: 4, count: 20)
+if let f = FontExtract.font(in: fakeFont), f.ext == "ttf", f.data == sfnt,
+   FontExtract.font(in: [UInt8](repeating: 0, count: 300)) == nil {
+    print("PASS font")
+} else {
+    print("FAIL font")
+    exit(1)
+}
+
 // MM layout routing.
 let layoutCases: [(String, String)] = [
     ("ManicMiners/Content/Textures/Interface/Buttons/Go.uasset", "MM/textures/Interface/Buttons/Go.uasset"),
     ("ManicMiners/Content/Sounds/Music/LRR-Master/A.uexp", "MM/sound/Music/LRR-Master/A.uexp"),
     ("ManicMiners/Content/Meshes/Miners/Chief.uasset", "MM/meshes/Miners/Chief.uasset"),
+    ("ManicMiners/Content/Fonts/Roboto.uexp", "MM/fonts/Roboto.uexp"),
     ("Engine/Config/Base.ini", "MM/raw/Engine/Config/Base.ini"),
     ("ManicMiners/Content/Classes/Foo.uasset", "MM/raw/ManicMiners/Content/Classes/Foo.uasset"),
 ]
